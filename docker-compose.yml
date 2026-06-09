@@ -1,0 +1,124 @@
+version: '3.2'
+
+networks:
+  mmt-lan:
+    driver: macvlan
+
+services:
+
+  # **** WARNING ****
+  #
+  # THIS PERMANENTLY PERFORM CHANGES IN THE HOST.
+  #
+  # Redis needs some changes in memory management and in how kernel works
+  #
+  # This is container run in privileged mode
+  #
+  # Containers have some kernel and vm files which are in READ-ONLY mode and they are symlinked 1:1 with the host
+  #
+  # To change those files inside the containers we must change the host ones. This will reflect in an immediate change on the containers files.
+  #
+  # @see ./docker/redis-override-on-host/overrides.sh
+  # @see https://redis.io/topics/latency
+  # @see https://redis.io/topics/faq#background-saving-fails-with-a-fork-error-under-linux-even-if-i-have-a-lot-of-free-ram
+  # @see https://github.com/docker-library/redis/issues/19
+  # @see https://github.com/docker-library/redis/issues/35
+  # @see https://github.com/docker-library/redis/issues/55
+  #
+  # Changed HOST files:
+  # - /sys/kernel/mm/transparent_hugepage/enabled
+  # - /proc/sys/vm/overcommit_memory
+  #
+  redis-host-override:
+    build: ./redis-override-on-host/
+    restart: 'no'
+    privileged: true
+    volumes:
+      - /proc/sys/vm:/mnt/vm
+      - /sys/kernel/mm:/mnt/mm
+
+  redis_master:
+    build: ./redis_master/
+    restart: 'always'
+    sysctls:
+      - net.core.somaxconn=1024
+    ports:
+      - 6379:6379
+    networks:
+      mmt-lan:
+        aliases:
+          - redis_master
+    volumes:
+      - /mnt/redis-data/redis_master:/data
+    depends_on:
+      - redis-host-override
+
+  redis_replica:
+    build: ./redis_replica/
+    restart: 'always'
+    sysctls:
+      - net.core.somaxconn=1024
+    ports:
+      - 6380:6380
+    networks:
+      mmt-lan:
+        aliases:
+          - redis_replica
+    volumes:
+      - /mnt/redis-data/redis_replica:/data
+    depends_on:
+      - redis-host-override
+
+  redis_sentinel_1:
+    build:
+      context: ./redis_sentinel/
+      args:
+          SENTINEL_PORT: 26379
+    restart: 'always'
+    sysctls:
+      - net.core.somaxconn=1024
+    ports:
+      - 26379:26379
+    networks:
+      mmt-lan:
+        aliases:
+          - redis_sentinel_1
+    depends_on:
+      - redis_master
+      - redis_replica
+
+  redis_sentinel_2:
+    build:
+      context: ./redis_sentinel/
+      args:
+        SENTINEL_PORT: 26380
+    restart: 'always'
+    sysctls:
+      - net.core.somaxconn=1024
+    ports:
+      - 26380:26380
+    networks:
+      mmt-lan:
+        aliases:
+          - redis_sentinel_2
+    depends_on:
+      - redis_master
+      - redis_replica
+
+  redis_sentinel_3:
+    build:
+      context: ./redis_sentinel/
+      args:
+        SENTINEL_PORT: 26381
+    restart: 'always'
+    sysctls:
+      - net.core.somaxconn=1024
+    ports:
+      - 26381:26381
+    networks:
+      mmt-lan:
+        aliases:
+          - redis_sentinel_3
+    depends_on:
+      - redis_master
+      - redis_replica
